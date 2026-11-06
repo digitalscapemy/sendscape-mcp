@@ -1,0 +1,44 @@
+{
+  "name": "sendscape-mcp",
+  "version": "0.1.0",
+  "description": "Local MCP server for Sendscape: send email (with local file attachments) from Claude Code, Claude Desktop, Cursor and other MCP clients.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "sendscape-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "email",
+    "sendscape",
+    "claude",
+    "model-context-protocol"
+  ],
+  "homepage": "https://sendscape.ai/docs/mcp-local",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/digitalscapemy/sendscape-mcp.git"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
