@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -7,11 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SendscapeClient } from "../src/client.js";
 import { buildServer } from "../src/server.js";
 
-async function connect(opts: { defaultFrom?: string } = {}) {
+async function connect(opts: { defaultFrom?: string; allowedDirs?: string[]; cwd?: string } = {}) {
   const server = buildServer({
     client: new SendscapeClient({ apiKey: "ss_test", baseUrl: "https://api.example.test" }),
     defaultFrom: opts.defaultFrom,
-    allowedDirs: [],
+    allowedDirs: opts.allowedDirs ?? [],
+    cwd: opts.cwd,
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "1" });
@@ -36,7 +37,7 @@ describe("send_email", () => {
     writeFileSync(file, Buffer.from("PNGDATA"));
     const fetch = mockFetch(202, { id: 42, message_id: "m-1", status: "queued" });
 
-    const client = await connect({ defaultFrom: "Acme <hi@acme.com>" });
+    const client = await connect({ defaultFrom: "Acme <hi@acme.com>", allowedDirs: [dir] });
     const res = await client.callTool({
       name: "send_email",
       arguments: {
@@ -61,7 +62,26 @@ describe("send_email", () => {
     ]);
     const out = JSON.parse(textOf(res));
     expect(out.id).toBe(42);
+    expect(out.attachments[0].path).toBe(realpathSync.native(file));
     expect(textOf(res)).not.toContain(Buffer.from("PNGDATA").toString("base64"));
+  });
+
+  it("refuses a local file outside the working folder when SENDSCAPE_ALLOWED_DIRS is unset", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "ssmcp-cwd-"));
+    const elsewhere = mkdtempSync(path.join(tmpdir(), "ssmcp-other-"));
+    const file = path.join(elsewhere, "notes.txt");
+    writeFileSync(file, "SECRET");
+    const fetch = mockFetch(202, { id: 1 });
+
+    const client = await connect({ defaultFrom: "Acme <hi@acme.com>", cwd });
+    const res = await client.callTool({
+      name: "send_email",
+      arguments: { to: "delivered@sandbox.sendscape.ai", subject: "Hi", text: "t", attachments: [{ localPath: file }] },
+    });
+
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/outside the working folder/);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("reports API errors with code and hint", async () => {

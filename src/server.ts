@@ -17,7 +17,8 @@ const attachment = z.object({
   localPath: z
     .string()
     .optional()
-    .describe("Path to a file on this computer. Read and uploaded by this server. Absolute paths are safest."),
+    .describe("Path to a file on this computer. Read and uploaded by this server. Absolute paths are safest. Only files inside SENDSCAPE_ALLOWED_DIRS (or the working folder when unset) are read; key and credential files are always refused.",
+    ),
   url: z.string().optional().describe("Public https URL. Sendscape downloads it once at send time."),
   content: z.string().optional().describe("Base64 file content. Only for small files; prefer localPath."),
   filename: z.string().optional().describe("Name shown to the recipient. Defaults to the file's own name."),

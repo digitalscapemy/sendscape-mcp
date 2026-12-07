@@ -27,7 +27,8 @@ claude mcp add sendscape \
       "args": ["-y", "sendscape-mcp"],
       "env": {
         "SENDSCAPE_API_KEY": "ss_xxxxxxxxx",
-        "SENDSCAPE_FROM": "Acme <hello@acme.com>"
+        "SENDSCAPE_FROM": "Acme <hello@acme.com>",
+        "SENDSCAPE_ALLOWED_DIRS": "/Users/me/Desktop,/Users/me/Documents"
       }
     }
   }
@@ -41,7 +42,7 @@ claude mcp add sendscape \
 | `SENDSCAPE_API_KEY` | yes | API key (`ss_...`). Sending-only keys can send; `get_email` / `list_emails` need full access. |
 | `SENDSCAPE_FROM` | no | Default from address. |
 | `SENDSCAPE_REPLY_TO` | no | Default reply-to. |
-| `SENDSCAPE_ALLOWED_DIRS` | no | Comma-separated folders attachments may be read from. Unset = any file the user can read. |
+| `SENDSCAPE_ALLOWED_DIRS` | recommended | Comma-separated folders attachments may be read from (e.g. `/Users/me/Desktop,/Users/me/Documents/Invoices`). Unset = only files inside the folder the server was started in, and nothing at all when that folder is the filesystem root or your home folder (Claude Desktop usually starts servers there, so set this for Claude Desktop). |
 | `SENDSCAPE_API_URL` | no | Defaults to `https://api.sendscape.ai`. |
 
 ## Tools
@@ -71,7 +72,9 @@ claude mcp add sendscape \
 - Exactly one of `localPath`, `url`, `content` per attachment.
 - `content_id` makes an inline image: `<img src="cid:ID">`.
 - Max 10 files, 10 MiB total; executables and scripts are refused. The server checks this before sending.
-- File contents are never returned to the model, only the name and size.
+- `localPath` must sit inside `SENDSCAPE_ALLOWED_DIRS` (or the working folder when that is unset). Symlinks are resolved first, and the check, the extension check and the result all use the real path.
+- Key and credential files are always refused, even inside an allowed folder: anything under `.ssh`, `.aws`, `.gnupg`, `.azure`, `.kube`, `.docker`, `.password-store` or `gcloud`; `.env*`; `id_rsa` / `id_ed25519` and other `id_*` keys; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`, `*.kdbx`, `*.gpg`; `credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `.htpasswd`. (Keynote `.key` files are caught too: export to PDF first.)
+- File contents are never returned to the model, only the name, size and the real path that was read.
 - Every send carries an `Idempotency-Key`.
 
 To test without emailing anyone, send to `delivered@sandbox.sendscape.ai`.

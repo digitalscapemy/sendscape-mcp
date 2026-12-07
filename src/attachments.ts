@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /** Mirrors backend EmailPayload::BLOCKED_EXTENSIONS - the server refuses these too. */
@@ -48,7 +49,14 @@ export interface ApiAttachment {
 export interface ResolvedAttachment {
   api: ApiAttachment;
   /** Returned to the model instead of the bytes. */
-  summary: { filename: string; source: "localPath" | "url" | "content"; bytes?: number; content_id?: string };
+  summary: {
+    filename: string;
+    source: "localPath" | "url" | "content";
+    bytes?: number;
+    content_id?: string;
+    /** localPath only: the resolved real path that was read, so the user can see exactly which file went out. */
+    path?: string;
+  };
 }
 
 export class AttachmentError extends Error {}
@@ -79,8 +87,64 @@ function normaliseForCompare(p: string): string {
   return process.platform === "win32" ? p.toLowerCase() : p;
 }
 
-async function checkAllowed(real: string, allowedDirs: string[]): Promise<void> {
-  if (allowedDirs.length === 0) return;
+/**
+ * Folders that hold credentials. A path with any of these segments is never read,
+ * whatever SENDSCAPE_ALLOWED_DIRS says.
+ */
+const SENSITIVE_DIRS = new Set([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".password-store", "gcloud"]);
+
+/** File names that hold credentials (compared lower-case). */
+const SENSITIVE_FILES = new Set([
+  "credentials", "credentials.json", "credentials.csv", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials",
+  ".pgpass", ".htpasswd", ".my.cnf", "authorized_keys", "known_hosts",
+]);
+
+/** Extensions of key and certificate stores. */
+const SENSITIVE_EXTENSIONS = new Set(["pem", "key", "p12", "pfx", "jks", "keystore", "ppk", "kdbx", "gpg"]);
+
+/** True when a path points at (or into) something that typically holds secrets. */
+export function isSensitivePath(p: string): boolean {
+  const parts = p.split(/[\\/]+/).filter(Boolean).map((s) => s.toLowerCase());
+  if (parts.length === 0) return false;
+  const base = parts[parts.length - 1];
+  if (parts.slice(0, -1).some((d) => SENSITIVE_DIRS.has(d))) return true;
+  if (SENSITIVE_DIRS.has(base)) return true;
+  if (base.startsWith(".env")) return true; // .env, .env.local, .env.production, .envrc
+  if (/^id_(rsa|dsa|ecdsa|ed25519)/.test(base)) return true;
+  if (SENSITIVE_FILES.has(base)) return true;
+  return SENSITIVE_EXTENSIONS.has(extensionOf(base));
+}
+
+/**
+ * The folder is the filesystem root, the user's home, or a parent of the home (e.g. /Users, /home,
+ * C:\Users): too broad to be an implicit default.
+ */
+async function isTooBroad(realDir: string): Promise<boolean> {
+  const norm = normaliseForCompare(path.resolve(realDir));
+  if (norm === normaliseForCompare(path.parse(norm).root)) return true;
+  try {
+    return isInside(normaliseForCompare(await fs.realpath(os.homedir())), norm);
+  } catch {
+    return false;
+  }
+}
+
+async function checkAllowed(real: string, allowedDirs: string[], cwd: string): Promise<void> {
+  if (allowedDirs.length === 0) {
+    // Fail closed: with no SENDSCAPE_ALLOWED_DIRS only files under the working folder may be read,
+    // and never when that folder is the filesystem root or the home folder.
+    let realCwd: string;
+    try {
+      realCwd = await fs.realpath(path.resolve(cwd));
+    } catch {
+      realCwd = "";
+    }
+    if (realCwd && !(await isTooBroad(realCwd)) &&isInside(normaliseForCompare(real), normaliseForCompare(realCwd))) return;
+    throw new AttachmentError(
+      `"${real}" is outside the working folder${realCwd ? ` (${realCwd})` : ""}. ` +
+        "Set SENDSCAPE_ALLOWED_DIRS to the folders attachments may be read from.",
+    );
+  }
   for (const dir of allowedDirs) {
     let realDir: string;
     try {
@@ -133,13 +197,19 @@ export async function resolveAttachments(
       } catch {
         throw new AttachmentError(`Attachment ${i + 1}: file not found: ${abs}`);
       }
+      if (isSensitivePath(abs) || isSensitivePath(real)) {
+        throw new AttachmentError(
+          `Attachment ${i + 1}: refusing to read ${real}: it looks like a credential or key file (.ssh, .aws, .env, *.pem, *.key, id_rsa ...).`,
+        );
+      }
+      await checkAllowed(real, allowedDirs, cwd);
       const stat = await fs.stat(real);
       if (!stat.isFile()) {
         throw new AttachmentError(`Attachment ${i + 1}: not a regular file: ${real}`);
       }
-      await checkAllowed(real, allowedDirs);
 
       const filename = a.filename || path.basename(real);
+      assertExtension(path.basename(real)); // the real file, not just the (possibly symlinked or overridden) name
       assertExtension(filename);
       total += stat.size;
       if (total > MAX_TOTAL_BYTES) {
@@ -154,7 +224,7 @@ export async function resolveAttachments(
           content_type: a.content_type || guessContentType(filename),
           content_id: a.content_id,
         }),
-        summary: clean({ filename, source: "localPath" as const, bytes: stat.size, content_id: a.content_id }),
+        summary: clean({ filename, source: "localPath" as const, bytes: stat.size, content_id: a.content_id, path: real }),
       });
       continue;
     }
