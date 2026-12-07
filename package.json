@@ -1,6 +1,6 @@
 {
   "name": "sendscape-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local MCP server for Sendscape: send email (with local file attachments) from Claude Code, Claude Desktop, Cursor and other MCP clients.",
   "license": "MIT",
   "type": "module",
